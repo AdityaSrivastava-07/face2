@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Particle Face AI (Camera Driven)</title>
+<style>
+html,body{
+  margin:0;
+  padding:0;
+  overflow:hidden;
+  background:black;
+  font-family:Arial, sans-serif;
+}
+#ui{
+  position:fixed;
+  top:10px;
+  left:10px;
+  color:#00ffff;
+  font-size:14px;
+  z-index:10;
+}
+video{ display:none; }
+</style>
+</head>
+<body>
+
+<div id="ui">
+📷 Face-Tracked Particle AI<br>
+1 – Neutral AI Face<br>
+2 – JARVIS Glow Mode<br>
+3 – Neural Pulse Mode
+</div>
+
+<video id="video" autoplay playsinline></video>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.min.js"></script>
+
+<script>
+/* =========================
+   THREE.JS SETUP
+========================= */
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x000000, 200, 1500);
+
+const camera3D = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.1, 3000);
+camera3D.position.z = 500;
+
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(devicePixelRatio);
+document.body.appendChild(renderer.domElement);
+
+/* =========================
+   PARTICLES (FACE)
+========================= */
+const LANDMARKS = 468;
+const geometry = new THREE.BufferGeometry();
+const positions = new Float32Array(LANDMARKS * 3);
+const colors = new Float32Array(LANDMARKS * 3);
+
+const baseColor = new THREE.Color(0x00ffff);
+
+for(let i=0;i<LANDMARKS;i++){
+  positions[i*3] = 0;
+  positions[i*3+1] = 0;
+  positions[i*3+2] = 0;
+
+  colors[i*3] = baseColor.r;
+  colors[i*3+1] = baseColor.g;
+  colors[i*3+2] = baseColor.b;
+}
+
+geometry.setAttribute("position", new THREE.BufferAttribute(positions,3));
+geometry.setAttribute("color", new THREE.BufferAttribute(colors,3));
+
+const material = new THREE.PointsMaterial({
+  size:3,
+  vertexColors:true,
+  transparent:true,
+  opacity:0.9,
+  blending:THREE.AdditiveBlending
+});
+
+const faceParticles = new THREE.Points(geometry, material);
+scene.add(faceParticles);
+
+/* =========================
+   FACE TRACKING
+========================= */
+const video = document.getElementById("video");
+navigator.mediaDevices.getUserMedia({ video:true }).then(stream=>{
+  video.srcObject = stream;
+});
+
+let faceData = null;
+
+const faceMesh = new FaceMesh({
+  locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${f}`
+});
+
+faceMesh.setOptions({
+  maxNumFaces:1,
+  refineLandmarks:true,
+  minDetectionConfidence:0.6,
+  minTrackingConfidence:0.6
+});
+
+faceMesh.onResults(res=>{
+  if(res.multiFaceLandmarks?.length){
+    faceData = res.multiFaceLandmarks[0];
+  }
+});
+
+const cam = new Camera(video,{
+  onFrame: async ()=>{ await faceMesh.send({image:video}); },
+  width:640,
+  height:480
+});
+cam.start();
+
+/* =========================
+   MODES
+========================= */
+let mode = 1;
+addEventListener("keydown",e=>{
+  if(e.key==="1") mode=1;
+  if(e.key==="2") mode=2;
+  if(e.key==="3") mode=3;
+});
+
+/* =========================
+   ANIMATION
+========================= */
+function animate(){
+  requestAnimationFrame(animate);
+
+  if(faceData){
+    const pos = geometry.attributes.position.array;
+    const col = geometry.attributes.color.array;
+
+    // Expression detection
+    const mouthOpen =
+      Math.abs(faceData[13].y - faceData[14].y) * 100;
+
+    const smile =
+      Math.abs(faceData[61].x - faceData[291].x) * 100;
+
+    for(let i=0;i<LANDMARKS;i++){
+      const lm = faceData[i];
+
+      let x = (lm.x - 0.5) * 400;
+      let y = -(lm.y - 0.5) * 400;
+      let z = -lm.z * 300;
+
+      // Expression effects
+      const expand = mouthOpen * 2;
+
+      x += (x/200) * expand;
+      y += (y/200) * expand;
+
+      pos[i*3]   += (x - pos[i*3]) * 0.2;
+      pos[i*3+1] += (y - pos[i*3+1]) * 0.2;
+      pos[i*3+2] += (z - pos[i*3+2]) * 0.2;
+
+      const color = new THREE.Color();
+
+      if(mode===1){
+        color.setHSL(0.55,1,0.5);
+      } else if(mode===2){
+        color.setHSL(0.55 + mouthOpen/200,1,0.6);
+      } else {
+        color.setHSL(0.6,1,0.4 + smile/200);
+      }
+
+      col[i*3]   = color.r;
+      col[i*3+1] = color.g;
+      col[i*3+2] = color.b;
+    }
+
+    geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.color.needsUpdate = true;
+
+    // Head rotation (side view feel)
+    faceParticles.rotation.y = (faceData[234].x - 0.5) * 1.5;
+    faceParticles.rotation.x = (faceData[10].y - 0.5) * 1.0;
+  }
+
+  renderer.render(scene, camera3D);
+}
+
+animate();
+
+/* =========================
+   RESIZE
+========================= */
+addEventListener("resize",()=>{
+  camera3D.aspect = innerWidth/innerHeight;
+  camera3D.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+
+</body>
+</html>
